@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ArUco Marker Visualizer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            width: 100vw;
+            height: 100vh;
+            background-color: #fff;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+        }
+
+        #container {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+
+        #marker {
+            max-width: 90vw;
+            max-height: 90vh;
+            object-fit: contain;
+            image-rendering: crisp-edges;
+            background-color: white;
+        }
+
+        #info {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-size: 24px;
+            font-weight: 600;
+            letter-spacing: 1px;
+            backdrop-filter: blur(10px);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+        }
+
+        #info span {
+            color: #4CAF50;
+        }
+
+        #controls {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: rgba(255, 255, 255, 0.95);
+            padding: 16px 24px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        #controls label {
+            font-size: 14px;
+            font-weight: 600;
+            color: #333;
+        }
+
+        #speed-slider {
+            width: 200px;
+            cursor: pointer;
+        }
+
+        #speed-value {
+            font-size: 14px;
+            font-weight: 600;
+            color: #4CAF50;
+            min-width: 60px;
+            text-align: right;
+        }
+
+        #fps-counter {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background-color: rgba(255, 255, 255, 0.95);
+            padding: 12px 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+            font-size: 14px;
+            font-weight: 600;
+            color: #333;
+        }
+
+        #fps-counter .label {
+            color: #666;
+            margin-right: 8px;
+        }
+
+        #fps-counter .actual {
+            color: #2196F3;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <img id="marker" src="markers/marker_1.png" alt="ArUco Marker">
+        <div id="controls">
+            <label for="speed-slider">FPS:</label>
+            <input type="range" id="speed-slider" min="0.5" max="10" value="1" step="0.1">
+            <span id="speed-value">1.0</span>
+        </div>
+        <div id="fps-counter">
+            <span class="label">Measured:</span>
+            <span class="actual" id="actual-fps">0.0</span>
+            <span class="label">FPS</span>
+        </div>
+        <div id="info">Marker ID: <span id="marker-id">1</span></div>
+    </div>
+
+    <script>
+        // ========== Configuration Constants ==========
+        const MAX_MARKER_ID = 1023;  // DICT_ARUCO_ORIGINAL has markers 0-1023
+
+        // ========== State Variables ==========
+        let fps = 1;                 // Target frames per second (markers per second)
+        let intervalMs = 1000;       // Milliseconds between marker changes (calculated from fps)
+        let intervalId = null;       // Reference to the setInterval timer
+        let currentId = 1;           // Current marker ID being displayed (starts at 1)
+
+        // ========== DOM Element References ==========
+        const markerImg = document.getElementById('marker');           // The <img> element displaying the marker
+        const markerIdSpan = document.getElementById('marker-id');     // Span showing current marker ID number
+        const speedSlider = document.getElementById('speed-slider');   // FPS slider input
+        const speedValue = document.getElementById('speed-value');     // Display of target FPS value
+        const actualFpsSpan = document.getElementById('actual-fps');   // Display of measured actual FPS
+
+        // ========== Image Caching ==========
+        const imageCache = new Map();  // Cache to store preloaded Image objects for smooth transitions
+
+        // ========== FPS Measurement Variables ==========
+        let frameCount = 0;            // Counter for frames (currently unused)
+        let lastFpsUpdate = Date.now();  // Timestamp of last FPS update (currently unused)
+        let frameTimes = [];           // Array storing timestamps of last 10 marker changes for FPS calculation
+
+        /**
+         * Preloads marker images into memory to prevent flickering during transitions
+         * @param {number} startId - The marker ID to start preloading from
+         * @param {number} count - Number of images to preload
+         */
+        function preloadImages(startId, count) {
+            for (let i = 0; i < count; i++) {
+                // Calculate marker ID with wrapping (1 to MAX_MARKER_ID)
+                const id = ((startId + i - 1) % MAX_MARKER_ID) + 1;
+
+                // Only preload if not already cached
+                if (!imageCache.has(id)) {
+                    const img = new Image();
+                    img.src = `markers/marker_${id}.png`;
+                    imageCache.set(id, img);
+                }
+            }
+        }
+
+        /**
+         * Updates the displayed marker to the next ID and measures actual FPS
+         * Called repeatedly by setInterval at the rate specified by intervalMs
+         */
+        function updateMarker() {
+            // ===== FPS Measurement =====
+            const now = Date.now();
+            frameTimes.push(now);  // Record timestamp of this marker change
+
+            // Keep only the last 10 frame timestamps (rolling window)
+            if (frameTimes.length > 10) {
+                frameTimes.shift();
+            }
+
+            // Calculate actual FPS from the time span of recorded frames
+            if (frameTimes.length >= 2) {
+                const timeSpan = frameTimes[frameTimes.length - 1] - frameTimes[0];  // Time from first to last frame (ms)
+                const actualFps = (frameTimes.length - 1) / (timeSpan / 1000);       // Frames / seconds
+                actualFpsSpan.textContent = actualFps.toFixed(3);  // Display to 3 decimal places
+            }
+
+            // ===== Update Marker Display =====
+            markerImg.src = `markers/marker_${currentId}.png`;
+            markerIdSpan.textContent = currentId;
+
+            // Preload the next 5 markers for smooth playback
+            preloadImages(currentId + 1, 5);
+
+            // ===== Increment to Next Marker =====
+            currentId++;
+            if (currentId > MAX_MARKER_ID) {
+                currentId = 1;  // Loop back to marker 1 after reaching the end
+            }
+        }
+
+        /**
+         * Starts or restarts the interval timer that calls updateMarker()
+         * Clears any existing timer first to prevent multiple timers running
+         */
+        function startInterval() {
+            // Clear existing interval if one is running
+            if (intervalId) {
+                clearInterval(intervalId);
+            }
+
+            // Reset FPS measurement when starting new interval
+            frameTimes = [];
+
+            // Start new interval with current intervalMs setting
+            intervalId = setInterval(updateMarker, intervalMs);
+        }
+
+        /**
+         * Event listener for FPS slider changes
+         * Converts FPS to interval time and restarts the timer
+         */
+        speedSlider.addEventListener('input', (e) => {
+            fps = parseFloat(e.target.value);  // Get FPS value from slider
+            intervalMs = 1000 / fps;            // Convert FPS to milliseconds per frame
+            speedValue.textContent = fps.toFixed(1);  // Update display of target FPS
+            startInterval();  // Restart interval with new timing
+        });
+
+        // ========== Initialization ==========
+        preloadImages(1, 10);  // Preload first 10 markers on page load
+        startInterval();        // Start the marker cycling
+    </script>
+</body>
+</html>
