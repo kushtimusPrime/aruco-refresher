@@ -94,8 +94,9 @@
 
         #fps-counter {
             position: absolute;
-            top: 20px;
-            right: 20px;
+            top: 90px;
+            left: 50%;
+            transform: translateX(-50%);
             background-color: rgba(255, 255, 255, 0.95);
             padding: 12px 20px;
             border-radius: 8px;
@@ -103,6 +104,15 @@
             font-size: 14px;
             font-weight: 600;
             color: #333;
+        }
+
+        @media (min-width: 768px) {
+            #fps-counter {
+                top: 20px;
+                right: 20px;
+                left: auto;
+                transform: none;
+            }
         }
 
         #fps-counter .label {
